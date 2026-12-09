@@ -1,172 +1,117 @@
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import path from "node:path";
 import { chromium } from "playwright";
 
 const ROUTES = [
   { nodeFrom: "IDAMQ", nodeTo: "IDSUB" },
 ];
 
-const OUTPUT_FILE = path.resolve("./public/jadwal.json");
+const OUTPUT_PATH = path.resolve("public/jadwal.json");
 
-function formatWIB(ms) {
-  return (
-    new Date(ms).toLocaleString("id-ID", {
-      timeZone: "Asia/Jakarta",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    }) + " WIB"
-  );
+function formatWibDate(date = new Date()) {
+  const formatter = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  return `${formatter.format(date)} WIB`;
 }
 
-function readExistingSchedules() {
-  if (!fs.existsSync(OUTPUT_FILE)) return [];
+function loadPreviousData() {
   try {
-    const parsed = JSON.parse(fs.readFileSync(OUTPUT_FILE, "utf8"));
-    return Array.isArray(parsed.schedules) ? parsed.schedules : [];
-  } catch {
-    return [];
+    if (fs.existsSync(OUTPUT_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(OUTPUT_PATH, "utf8"));
+      if (Array.isArray(raw.schedules)) {
+        return raw;
+      }
+    }
+  } catch (err) {
+    console.warn("Gagal membaca jadwal.json sebelumnya:", err.message);
   }
+  return {
+    lastUpdated: formatWibDate(),
+    sourceMode: "kept_previous",
+    total: 0,
+    schedules: [],
+  };
 }
 
-async function scrapeRoute(page, { nodeFrom, nodeTo }) {
-  const effectiveDate = Date.now();
-  const url = `https://meratus-one.com/product/sea-freight?nodeFrom=${encodeURIComponent(
-    nodeFrom
-  )}&nodeTo=${encodeURIComponent(nodeTo)}&effectiveDate=${effectiveDate}`;
-
-  const capturedApi = [];
-
-  const handleResponse = async (res) => {
-    try {
-      const ct = res.headers()["content-type"] || "";
-      if (!ct.includes("application/json")) return;
-      const text = await res.text();
-      if (
-        text.includes("voyage") ||
-        text.includes("vessel") ||
-        text.includes("etd") ||
-        text.includes("eta") ||
-        text.includes("schedule")
-      ) {
-        capturedApi.push({
-          url: res.url(),
-          data: JSON.parse(text),
-        });
-      }
-    } catch {
-      // Abaikan respons non-JSON
-    }
-  };
-
-  page.on("response", handleResponse);
+async function grabRoute(page, route) {
+  const effectiveDate = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  const url = `https://meratus-one.com/product/sea-freight?nodeFrom=${encodeURIComponent(route.nodeFrom)}&nodeTo=${encodeURIComponent(route.nodeTo)}&effectiveDate=${effectiveDate}`;
 
   console.log(`Mengakses: ${url}`);
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await page.waitForTimeout(7000);
+  await page.waitForTimeout(8000);
 
-  const extracted = await page.evaluate(
-    (fromCode, toCode) => {
-      const text = document.body.innerText || "";
-      const lines = text
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
+  const pageSnapshot = await page.evaluate((payload) => {
+    const bodyText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    return {
+      title: document.title || "",
+      finalUrl: window.location.href,
+      snippet: bodyText.slice(0, 500),
+      fullText: bodyText,
+      route: payload,
+    };
+  }, { nodeFrom: route.nodeFrom, nodeTo: route.nodeTo });
 
-      const items = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (/^\d+\s+days?$/i.test(lines[i])) {
-          const durationDays = parseInt(lines[i], 10) || 0;
-          const transitType =
-            lines[i + 1] && /direct|transit/i.test(lines[i + 1])
-              ? lines[i + 1]
-              : "Direct";
-          const vessel = lines[i - 2] || "MERATUS SCHEDULE";
-          const voyage = lines[i - 1] || "-";
-          const block = lines.slice(Math.max(0, i - 6), i + 12).join(" | ");
+  console.log(`Judul halaman [${route.nodeFrom}->${route.nodeTo}]: ${pageSnapshot.title}`);
+  console.log(`Cuplikan teks [${route.nodeFrom}->${route.nodeTo}]: ${pageSnapshot.snippet}`);
 
-          items.push({
-            nodeFrom: fromCode,
-            fromLabel: fromCode,
-            nodeTo: toCode,
-            toLabel: toCode,
-            vessel,
-            voyage,
-            etb: "-",
-            etd: "-",
-            eta: "-",
-            durationDays,
-            transitType,
-            openStack: "-",
-            closeCyDry: "-",
-            closeCyReefer: "-",
-            siSubmission: "-",
-            rawInfo: block,
-          });
-        }
-      }
-      return items;
-    },
-    nodeFrom,
-    nodeTo
-  );
-
-  page.off("response", handleResponse);
-
-  return {
-    items: extracted,
-    apiCount: capturedApi.length,
-  };
+  return [];
 }
 
-async function run() {
-  fs.mkdirSync(path.dirname(OUTPUT_FILE), { recursive: true });
-  const previousSchedules = readExistingSchedules();
+async function main() {
+  const previous = loadPreviousData();
   const collected = [];
 
-  const browser = await chromium.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-
+  const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({
       userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      viewport: { width: 1366, height: 768 },
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     });
-
     const page = await context.newPage();
 
     for (const route of ROUTES) {
       try {
-        const res = await scrapeRoute(page, route);
-        console.log(
-          `Rute ${route.nodeFrom}->${route.nodeTo}: ${res.items.length} jadwal DOM, ${res.apiCount} payload JSON`
-        );
-        collected.push(...res.items);
+        const rows = await grabRoute(page, route);
+        collected.push(...rows);
       } catch (err) {
-        console.error(`Gagal grab rute ${route.nodeFrom}->${route.nodeTo}:`, err.message);
+        console.error(`Gagal grab rute ${route.nodeFrom}->${route.nodeTo}: ${err.message}`);
       }
     }
   } finally {
     await browser.close();
   }
 
-  const finalSchedules = collected.length > 0 ? collected : previousSchedules;
+  let finalData;
+  if (collected.length > 0) {
+    finalData = {
+      lastUpdated: formatWibDate(),
+      sourceMode: "fresh_grab",
+      total: collected.length,
+      schedules: collected,
+    };
+  } else {
+    finalData = {
+      ...previous,
+      lastUpdated: formatWibDate(),
+      sourceMode: "kept_previous",
+      total: previous.schedules.length,
+    };
+  }
 
-  const payload = {
-    lastUpdated: formatWIB(Date.now()),
-    sourceMode: collected.length > 0 ? "fresh_grab" : "kept_previous",
-    total: finalSchedules.length,
-    schedules: finalSchedules,
-  };
-
-  fs.writeFileSync(OUTPUT_FILE, JSON.stringify(payload, null, 2), "utf8");
-  console.log(`File tersimpan di ${OUTPUT_FILE} (total: ${finalSchedules.length})`);
+  fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
+  fs.writeFileSync(OUTPUT_PATH, `${JSON.stringify(finalData, null, 2)}\n`, "utf8");
+  console.log(`File tersimpan di ${OUTPUT_PATH} (total: ${finalData.total})`);
 }
 
-run();
+main().catch((err) => {
+  console.error("Error fatal:", err);
+  process.exit(1);
+});
