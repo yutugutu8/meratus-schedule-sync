@@ -1,0 +1,41 @@
+{
+  "lastUpdated": "09/12/2026, 20.20.00 WIB",
+  "sourceMode": "initial",
+  "total": 2,
+  "schedules": [
+    {
+      "nodeFrom": "IDAMQ",
+      "fromLabel": "AMBON",
+      "nodeTo": "IDSUB",
+      "toLabel": "SURABAYA",
+      "vessel": "MERATUS KAPUAS",
+      "voyage": "MA240N",
+      "etb": "2026-12-11",
+      "etd": "2026-12-12",
+      "eta": "2026-12-18",
+      "durationDays": 7,
+      "transitType": "Direct",
+      "openStack": "06 Dec 2026 17:29",
+      "closeCyDry": "11 Dec 2026 23:59",
+      "closeCyReefer": "12 Dec 2026 06:32",
+      "siSubmission": "12 Dec 2026 03:59"
+    },
+    {
+      "nodeFrom": "IDAMQ",
+      "fromLabel": "AMBON",
+      "nodeTo": "IDSUB",
+      "toLabel": "SURABAYA",
+      "vessel": "RED RESOURCE",
+      "voyage": "MA241N",
+      "etb": "2026-12-17",
+      "etd": "2026-12-18",
+      "eta": "2026-12-24",
+      "durationDays": 7,
+      "transitType": "Direct",
+      "openStack": "12 Dec 2026 07:42",
+      "closeCyDry": "17 Dec 2026 05:42",
+      "closeCyReefer": "17 Dec 2026 20:45",
+      "siSubmission": "17 Dec 2026 09:42"
+    }
+  ]
+}
