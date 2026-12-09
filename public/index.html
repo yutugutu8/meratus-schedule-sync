@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jadwal Kapal - From & To</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; padding: 20px; background: #f1f5f9; color: #0f172a; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    .box { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .info { font-size: 13px; color: #475569; margin-bottom: 14px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; }
+    input, button { padding: 10px 12px; border-radius: 8px; font-size: 14px; }
+    input { border: 1px solid #cbd5e1; width: 100%; }
+    button { border: none; cursor: pointer; font-weight: bold; }
+    .btn-search { background: #0f3d7a; color: #fff; }
+    .btn-reset { background: #e2e8f0; color: #1e293b; }
+    .card-item { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+    .row-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-weight: bold; margin-bottom: 6px; }
+    .meta { font-size: 13px; color: #334155; }
+    .raw { margin-top: 8px; font-size: 12px; color: #64748b; background: #f8fafc; padding: 8px; border-radius: 6px; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="box">
+      <h1>Cek Jadwal Kapal</h1>
+      <div class="info" id="statusText">Memuat jadwal...</div>
+      <form class="grid" id="filterForm">
+        <input type="text" id="fromInput" placeholder="From (contoh: IDAMQ atau Ambon)" />
+        <input type="text" id="toInput" placeholder="To (contoh: IDSUB atau Surabaya)" />
+        <button type="submit" class="btn-search">Cari</button>
+        <button type="button" class="btn-reset" id="resetBtn">Reset</button>
+      </form>
+    </div>
+    <div id="listArea"></div>
+  </div>
+
+  <script>
+    let dataSchedules = [];
+
+    async function loadSchedules() {
+      const statusText = document.getElementById("statusText");
+      try {
+        const res = await fetch("./jadwal.json?t=" + Date.now(), { cache: "no-store" });
+        const json = await res.json();
+        dataSchedules = Array.isArray(json.schedules) ? json.schedules : [];
+        statusText.textContent = `Update terakhir: ${json.lastUpdated || "-"} | Mode: ${json.sourceMode || "-"} | Total: ${dataSchedules.length}`;
+      } catch (e) {
+        statusText.textContent = "Gagal memuat jadwal.json";
+      }
+      render(dataSchedules);
+    }
+
+    function render(list) {
+      const area = document.getElementById("listArea");
+      if (!list.length) {
+        area.innerHTML = `<div class="box">Jadwal tidak ditemukan.</div>`;
+        return;
+      }
+      area.innerHTML = list.map(item => `
+        <div class="card-item">
+          <div class="row-top">
+            <span>${item.vessel || "-"} (${item.voyage || "-"})</span>
+            <span>${item.fromLabel || item.nodeFrom} → ${item.toLabel || item.nodeTo}</span>
+          </div>
+          <div class="meta">
+            Durasi: <b>${item.durationDays || "-"} days</b> | Tipe: <b>${item.transitType || "-"}</b> |
+            ETD: <b>${item.etd || "-"}</b> | ETA: <b>${item.eta || "-"}</b>
+          </div>
+          ${item.rawInfo ? `<div class="raw">${item.rawInfo}</div>` : ""}
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("filterForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      const f = document.getElementById("fromInput").value.trim().toLowerCase();
+      const t = document.getElementById("toInput").value.trim().toLowerCase();
+      const filtered = dataSchedules.filter(item => {
+        const fromMatch = !f || String(item.nodeFrom || "").toLowerCase().includes(f) || String(item.fromLabel || "").toLowerCase().includes(f);
+        const toMatch = !t || String(item.nodeTo || "").toLowerCase().includes(t) || String(item.toLabel || "").toLowerCase().includes(t);
+        return fromMatch && toMatch;
+      });
+      render(filtered);
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", function () {
+      document.getElementById("fromInput").value = "";
+      document.getElementById("toInput").value = "";
+      render(dataSchedules);
+    });
+
+    loadSchedules();
+  </script>
+</body>
+</html>
